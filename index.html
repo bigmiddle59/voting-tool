@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>課堂即時投票</title>
+  <script src="https://www.gstatic.com/firebasejs/11.0.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore-compat.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f0f2f5; color: #1a1a2e; min-height: 100vh;
+    }
+    .container { max-width: 720px; margin: 0 auto; padding: 16px; }
+    header { text-align: center; padding: 24px 0 16px; }
+    header h1 { font-size: 24px; }
+    header p { color: #666; font-size: 14px; margin-top: 4px; }
+
+    .tabs { display: flex; gap: 8px; margin-bottom: 20px; }
+    .tab {
+      flex: 1; padding: 10px; text-align: center; border-radius: 8px;
+      border: 2px solid #e0e0e0; background: white; cursor: pointer;
+      font-size: 15px; font-weight: 600; transition: all .2s;
+    }
+    .tab.active { border-color: #4a6cf7; background: #4a6cf7; color: white; }
+
+    .card {
+      background: white; border-radius: 12px; padding: 20px;
+      box-shadow: 0 2px 8px rgba(0,0,0,.08); margin-bottom: 16px;
+    }
+    .card h2 { font-size: 18px; margin-bottom: 12px; }
+
+    label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 6px; color: #444; }
+    input[type="text"] {
+      width: 100%; padding: 10px 12px; border: 2px solid #e0e0e0;
+      border-radius: 8px; font-size: 15px; transition: border .2s;
+    }
+    input[type="text"]:focus { outline: none; border-color: #4a6cf7; }
+
+    .option-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+    .option-row input { flex: 1; }
+    .btn-remove {
+      width: 36px; height: 36px; border: none; border-radius: 8px;
+      background: #fee2e2; color: #dc2626; font-size: 18px;
+      cursor: pointer; flex-shrink: 0;
+    }
+    .btn-add {
+      width: 100%; padding: 10px; border: 2px dashed #d0d0d0;
+      border-radius: 8px; background: transparent; color: #666;
+      font-size: 14px; cursor: pointer; margin-top: 4px;
+    }
+    .btn-add:hover { border-color: #4a6cf7; color: #4a6cf7; }
+
+    .btn-primary {
+      width: 100%; padding: 12px; border: none; border-radius: 8px;
+      background: #4a6cf7; color: white; font-size: 16px; font-weight: 600;
+      cursor: pointer; margin-top: 12px; transition: background .2s;
+    }
+    .btn-primary:hover { background: #3b5de7; }
+
+    .vote-option {
+      display: block; width: 100%; padding: 14px 16px; margin-bottom: 8px;
+      border: 2px solid #e0e0e0; border-radius: 10px; background: white;
+      font-size: 16px; text-align: left; cursor: pointer; transition: all .2s;
+    }
+    .vote-option:hover { border-color: #4a6cf7; background: #f0f4ff; }
+    .vote-option.selected { border-color: #4a6cf7; background: #e8eeff; font-weight: 600; }
+    .vote-option:disabled { opacity: .6; cursor: default; }
+
+    .result-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+    .result-label { width: 100px; font-size: 14px; flex-shrink: 0; }
+    .result-track { flex: 1; height: 28px; background: #f0f0f0; border-radius: 14px; overflow: hidden; }
+    .result-fill {
+      height: 100%; border-radius: 14px; transition: width .5s ease;
+      display: flex; align-items: center; padding-left: 10px;
+      font-size: 12px; color: white; font-weight: 600; min-width: 20px;
+    }
+    .result-count { font-size: 14px; width: 50px; text-align: right; flex-shrink: 0; }
+
+    .empty-state { text-align: center; padding: 30px 20px; color: #999; }
+    .empty-state .icon { font-size: 48px; margin-bottom: 8px; }
+    .empty-state p { font-size: 14px; }
+
+    .toast {
+      position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+      background: #1a1a2e; color: white; padding: 12px 24px;
+      border-radius: 8px; font-size: 14px; z-index: 100;
+      transition: opacity .3s; opacity: 0; pointer-events: none;
+    }
+    .toast.show { opacity: 1; }
+
+    .badge-green { display:inline-block; padding:2px 8px; border-radius:4px; font-size:12px; font-weight:600; background:#dcfce7; color:#16a34a; }
+
+    @media (max-width: 480px) {
+      .container { padding: 12px; }
+      .result-label { width: 70px; font-size: 13px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>📊 課堂即時投票</h1>
+      <p>選項結果即時更新，全班同步顯示</p>
+    </header>
+
+    <div class="tabs">
+      <div class="tab active" onclick="switchTab('student')">👩‍🎓 學生投票</div>
+      <div class="tab" onclick="switchTab('teacher')">👨‍🏫 老師管理</div>
+    </div>
+
+    <div id="teacher-section" style="display:none;">
+      <div class="card">
+        <h2>✏️ 建立新投票</h2>
+        <label for="question">投票問題</label>
+        <input type="text" id="question" placeholder="例如：你最喜歡哪種水果？">
+        <div style="margin-top:12px;">
+          <label>選項</label>
+          <div id="options-container"></div>
+          <button class="btn-add" onclick="addOption()">+ 新增選項</button>
+        </div>
+        <button class="btn-primary" onclick="createPoll()">📤 發布投票</button>
+      </div>
+      <div class="card">
+        <h2>📋 投票記錄</h2>
+        <div id="poll-history"><div class="empty-state"><p>尚未建立任何投票</p></div></div>
+      </div>
+    </div>
+
+    <div id="student-section">
+      <div class="card">
+        <h2 id="poll-question">載入中...</h2>
+        <div id="vote-options"></div>
+        <div id="vote-status" style="text-align:center;margin-top:8px;font-size:13px;color:#999;"></div>
+      </div>
+      <div class="card">
+        <h2>📈 即時結果</h2>
+        <div id="results-container"><div class="empty-state"><p>等待投票開始...</p></div></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    // ====== Firebase Init ======
+    firebase.initializeApp({
+      apiKey: "AIzaSyA9yfo2PoRoG1vZA3orKHzqFek9vIRL6TM",
+      authDomain: "my-teaching-tools-4c5c1.firebaseapp.com",
+      projectId: "my-teaching-tools-4c5c1",
+      storageBucket: "my-teaching-tools-4c5c1.firebasestorage.app",
+      messagingSenderId: "302950145007",
+      appId: "1:302950145007:web:1cac3835e1b2b5b3ddf41a"
+    });
+
+    const db = firebase.firestore();
+    const colors = ['#4a6cf7', '#f59e0b', '#10b981', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4', '#f97316'];
+    let CURRENT_POLL_ID = null;
+    const VOTER_ID = localStorage.getItem('voterId') || crypto.randomUUID();
+    localStorage.setItem('voterId', VOTER_ID);
+    let unsubVotes = null;
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg; t.classList.add('show');
+      setTimeout(() => t.classList.remove('show'), 2500);
+    }
+
+    // ====== Tab ======
+    function switchTab(tab) {
+      if (tab === 'teacher') {
+        const pwd = prompt('請輸入老師密碼：');
+        if (pwd !== 'ZaqVote') { showToast('❌ 密碼錯誤'); return; }
+      }
+      document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      document.querySelectorAll(`.tab`).forEach(t => {
+        if (t.textContent.includes(tab === 'teacher' ? '老師' : '學生')) t.classList.add('active');
+      });
+      document.getElementById('teacher-section').style.display = tab === 'teacher' ? 'block' : 'none';
+      document.getElementById('student-section').style.display = tab === 'student' ? 'block' : 'none';
+      if (tab === 'teacher') loadPollHistory();
+    }
+
+    // ====== Teacher: Options ======
+    function addOption(val) {
+      const c = document.getElementById('options-container');
+      const row = document.createElement('div'); row.className = 'option-row';
+      row.innerHTML = `<input type="text" class="option-input" placeholder="選項 ${c.children.length + 1}" value="${val || ''}"><button class="btn-remove" onclick="this.parentElement.remove()">✕</button>`;
+      c.appendChild(row);
+    }
+    for (let i = 0; i < 3; i++) addOption();
+
+    // ====== Teacher: Create Poll ======
+    async function createPoll() {
+      const question = document.getElementById('question').value.trim();
+      if (!question) { showToast('請輸入投票問題'); return; }
+      const inputs = document.querySelectorAll('.option-input');
+      const options = [];
+      inputs.forEach(inp => { const v = inp.value.trim(); if (v) options.push(v); });
+      if (options.length < 2) { showToast('至少需要 2 個選項'); return; }
+
+      try {
+        await db.collection('polls').add({ question, options, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+        showToast('✅ 投票已發布！');
+        document.getElementById('question').value = '';
+        document.querySelectorAll('.option-input').forEach(inp => inp.value = '');
+        loadPollHistory();
+        loadCurrentPoll();
+      } catch (e) { showToast('❌ 發布失敗：' + e.message); }
+    }
+
+    // ====== Teacher: Poll History ======
+    async function loadPollHistory() {
+      const c = document.getElementById('poll-history');
+      try {
+        const snap = await db.collection('polls').orderBy('createdAt', 'desc').limit(10).get();
+        if (snap.empty) { c.innerHTML = '<div class="empty-state"><p>尚未建立任何投票</p></div>'; return; }
+        let html = '';
+        snap.forEach(doc => {
+          const d = doc.data();
+          const t = d.createdAt?.toDate().toLocaleString('zh-TW') || '剛剛';
+          html += `<div style="padding:8px 0;border-bottom:1px solid #f0f0f0;"><strong>${d.question}</strong> <span class="badge-green">${d.options.length} 選項</span><div style="font-size:12px;color:#999;margin-top:2px;">${t}</div></div>`;
+        });
+        c.innerHTML = html;
+      } catch (e) { c.innerHTML = '<div class="empty-state"><p>載入失敗</p></div>'; }
+    }
+
+    // ====== Student ======
+    async function loadCurrentPoll() {
+      try {
+        const snap = await db.collection('polls').orderBy('createdAt', 'desc').limit(1).get();
+        if (snap.empty) {
+          document.getElementById('poll-question').textContent = '目前沒有進行中的投票';
+          document.getElementById('vote-options').innerHTML = '<div class="empty-state"><p>等待老師發布投票...</p></div>';
+          document.getElementById('vote-status').textContent = '';
+          if (unsubVotes) { unsubVotes(); unsubVotes = null; }
+          document.getElementById('results-container').innerHTML = '<div class="empty-state"><p>等待投票開始...</p></div>';
+          CURRENT_POLL_ID = null; return;
+        }
+
+        const doc = snap.docs[0];
+        const data = doc.data();
+        CURRENT_POLL_ID = doc.id;
+        document.getElementById('poll-question').textContent = data.question;
+
+        const votedIdx = localStorage.getItem('voted_' + doc.id);
+        if (votedIdx !== null) {
+          renderVoted(data.options, parseInt(votedIdx));
+        } else {
+          renderVoteUI(data.options, doc.id);
+        }
+
+        if (unsubVotes) unsubVotes();
+        unsubVotes = db.collection('votes').where('pollId', '==', doc.id).onSnapshot(snap => {
+          renderResults(data.options, snap, doc.id);
+        });
+      } catch (e) {
+        document.getElementById('poll-question').textContent = '載入失敗，請檢查網路';
+        console.error(e);
+      }
+    }
+
+    function renderVoteUI(options, pollId) {
+      const c = document.getElementById('vote-options');
+      c.innerHTML = options.map((opt, i) =>
+        `<button class="vote-option" onclick="castVote('${pollId}',${i})">${opt}</button>`
+      ).join('');
+      document.getElementById('vote-status').textContent = '點選上方選項進行投票';
+    }
+
+    function renderVoted(options, idx) {
+      document.getElementById('vote-options').innerHTML = options.map((opt, i) =>
+        `<button class="vote-option${i===idx?' selected':''}" disabled>${opt} ${i===idx?'✓':''}</button>`
+      ).join('');
+      document.getElementById('vote-status').textContent = '✅ 你已投票完成';
+    }
+
+    async function castVote(pollId, idx) {
+      if (localStorage.getItem('voted_' + pollId)) { showToast('你已經投過票了'); return; }
+      try {
+        await db.collection('votes').add({
+          pollId, optionIndex: idx, voterId: VOTER_ID,
+          createdAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+        localStorage.setItem('voted_' + pollId, idx.toString());
+        showToast('✅ 投票成功！');
+      } catch (e) { showToast('❌ 投票失敗：' + e.message); }
+    }
+
+    function renderResults(options, snap, pollId) {
+      const c = document.getElementById('results-container');
+      const total = snap.size;
+      const counts = options.map(() => 0);
+      snap.forEach(doc => {
+        const v = doc.data().optionIndex;
+        if (v !== undefined && v >= 0 && v < counts.length) counts[v]++;
+      });
+
+      if (total === 0) {
+        c.innerHTML = '<div class="empty-state"><p>尚無投票，等你來投！</p></div>'; return;
+      }
+
+      const maxCount = Math.max(...counts, 1);
+      let html = '';
+      counts.forEach((count, i) => {
+        const pct = Math.round((count / total) * 100);
+        const w = Math.max((count / maxCount) * 100, count > 0 ? 8 : 0);
+        html += `<div class="result-bar">
+          <div class="result-label">${options[i]}</div>
+          <div class="result-track"><div class="result-fill" style="width:${w}%;background:${colors[i%colors.length]}">${w > 15 ? pct + '%' : ''}</div></div>
+          <div class="result-count">${count} 票</div>
+        </div>`;
+      });
+      html += `<div style="text-align:center;font-size:13px;color:#999;margin-top:8px;">共 ${total} 票</div>`;
+      c.innerHTML = html;
+    }
+
+    // ====== Init ======
+    loadCurrentPoll();
+    loadPollHistory();
+    setInterval(() => { if (CURRENT_POLL_ID === null) loadCurrentPoll(); }, 5000);
+  </script>
+</body>
+</html>
